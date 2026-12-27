@@ -1,0 +1,70 @@
+name: rain
+
+on:
+  schedule:
+    # every morning at 9 Israel time, summer and winter. A few minutes past
+    # the hour: on the hour GitHub is busiest and starts jobs late
+    - cron: "7 9 * * *"
+      timezone: "Asia/Jerusalem"
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      accept:
+        description: "Publish the sheet even if it looks wrong (after checking it)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: rain
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Read the sheet
+        id: read
+        continue-on-error: true
+        env:
+          ACCEPT: ${{ inputs.accept }}
+        run: node bin/rain.mjs read
+      - name: Keep the measurements in the repository
+        if: steps.read.outcome == 'success' && steps.read.outputs.commit == 'true'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/rain.json
+          git commit -m "Rain data"
+          git pull --rebase
+          git push
+      # a failed read leaves the published page as it is
+      - name: Build the page
+        if: steps.read.outcome == 'success' || github.event_name == 'push'
+        id: build
+        run: node bin/rain.mjs build _site
+      # free Pages needs a public repository: until then, only read and build
+      - uses: actions/upload-pages-artifact@v5
+        if: steps.build.outcome == 'success' && !github.event.repository.private
+        with:
+          path: _site
+      - id: deploy
+        if: steps.build.outcome == 'success' && !github.event.repository.private
+        uses: actions/deploy-pages@v5
+      # last, so the page is already up: a red run makes GitHub send an email
+      - name: Report a problem in the sheet
+        if: steps.read.outcome != 'success' || steps.read.outputs.warnings != ''
+        env:
+          WARNINGS: ${{ steps.read.outputs.warnings }}
+        run: |
+          echo "::error::${WARNINGS:-The sheet was not read, see the first step. The page still shows the last good data.}"
+          exit 1
