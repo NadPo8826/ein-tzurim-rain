@@ -2,10 +2,13 @@ name: rain
 
 on:
   schedule:
-    # every morning at 9 Israel time, summer and winter. A few minutes past
-    # the hour: on the hour GitHub is busiest and starts jobs late
-    - cron: "7 9 * * *"
-      timezone: "Asia/Jerusalem"
+    # every morning at 9 Israel time. These hours are UTC: the first is 9:07 in
+    # summer, the second is 9:07 in winter. GitHub can start a scheduled run
+    # late or drop it, so two more follow. The job "due" lets one of them read
+    - cron: "7 6 * * *"
+    - cron: "7 7 * * *"
+    - cron: "37 8 * * *"
+    - cron: "37 11 * * *"
   push:
     branches: [main]
   workflow_dispatch:
@@ -24,7 +27,32 @@ concurrency:
   group: rain
 
 jobs:
+  due:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      go: ${{ steps.due.outputs.go }}
+    steps:
+      # a scheduled run reads only after 9:00 in Israel, and only if the
+      # published page was not read since then. When in doubt, it reads
+      - id: due
+        env:
+          PAGE: https://nadpo8826.github.io/ein-tzurim-rain/rain.json
+          TZ: Asia/Jerusalem
+        run: |
+          go=true
+          if [ "$GITHUB_EVENT_NAME" = schedule ]; then
+            nine=$(date -d "today 09:00" +%s)
+            at=$(curl -fsS --max-time 30 "$PAGE" | jq -r .readAt || true)
+            last=$(date -d "${at:-1970-01-01}" +%s || echo 0)
+            if [ "$(date +%s)" -lt "$nine" ] || [ "$last" -ge "$nine" ]; then go=false; fi
+            echo "page read at ${at:-unknown}, now $(date), read again: $go"
+          fi
+          echo "go=$go" >> "$GITHUB_OUTPUT"
+
   update:
+    needs: due
+    if: needs.due.outputs.go == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     environment:
