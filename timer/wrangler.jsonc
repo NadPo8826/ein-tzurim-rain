@@ -1,0 +1,10 @@
+{
+  "name": "rain-timer",
+  "main": "src/index.js",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": true,
+  "preview_urls": false,
+  "observability": { "enabled": true },
+  // UTC. The second try, 15 minutes later, runs only if the page was not read
+  "triggers": { "crons": ["0,15 6,7 * * *"] }
+}
